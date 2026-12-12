@@ -12,11 +12,14 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
-import java.util.stream.Stream;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.swt.widgets.Display;
@@ -108,6 +111,8 @@ public final class UploadOperation
             report.setSummary(Messages.get("error.busy", project.getName()), false); //$NON-NLS-1$
             return report;
         }
+        Activator plugin = Activator.getDefault();
+        FullExportCache cache = plugin == null ? null : plugin.exportCache();
         Path operationDirectory = null;
         SyncFlowSession session = null;
         DesignerSessionGuard designerSession = null;
@@ -168,9 +173,45 @@ public final class UploadOperation
             report.setStage(UploadStage.EXPORT);
             checkCancelled(monitor);
             Path xmlDirectory = operationDirectory.resolve("xml"); //$NON-NLS-1$
-            SourceExporter.ExportResult export = full
-                ? exporter.exportFull(project, target, xmlDirectory, monitor)
-                : exporter.exportPartial(project, target, changes, xmlDirectory, monitor);
+            // Only explicit full uploads may reuse XML. A partial fallback must rebuild it.
+            Path source = cache != null && requestedMode == UploadMode.FULL ? cacheableProject() : null;
+            String version = target.configurationVersion() + "/" + target.requiredVersion(); //$NON-NLS-1$
+            long started = System.nanoTime();
+            String snapshot = source == null ? null : FullExportCache.digest(source, monitor::isCanceled);
+            checkCancelled(monitor);
+            String hit = snapshot == null ? null
+                : cache.reuse(source, version, snapshot, xmlDirectory, monitor::isCanceled);
+            checkCancelled(monitor);
+            SourceExporter.ExportResult export;
+            CompletableFuture<String> verified = null;
+            if (hit != null)
+            {
+                exporter.prepare(target, monitor);
+                String checked = FullExportCache.digest(source, monitor::isCanceled);
+                checkCancelled(monitor);
+                if (!snapshot.equals(checked) || !source.equals(cacheableProject()))
+                {
+                    throw new UploadException("error.sourcesChanged"); //$NON-NLS-1$
+                }
+                export = new SourceExporter.ExportResult(xmlDirectory,
+                    xmlDirectory.resolve("ConfigDumpInfo.xml"), List.of()); //$NON-NLS-1$
+                verified = CompletableFuture.completedFuture(hit);
+                listener.outputLine(Messages.get("console.cached", elapsedMillis(started))); //$NON-NLS-1$
+            }
+            else
+            {
+                if (requestedMode == UploadMode.FULL)
+                {
+                    listener.outputLine(Messages.get(snapshot == null ? "console.cacheDisabled" : "console.cacheMiss", //$NON-NLS-1$ //$NON-NLS-2$
+                        elapsedMillis(started)));
+                }
+                export = full ? exporter.exportFull(project, target, xmlDirectory, monitor)
+                    : exporter.exportPartial(project, target, changes, xmlDirectory, monitor);
+                if (snapshot != null)
+                {
+                    verified = cache.validate(source, snapshot, xmlDirectory, monitor::isCanceled);
+                }
+            }
 
             if (!full && export.files().isEmpty())
             {
@@ -215,7 +256,7 @@ public final class UploadOperation
             Files.createDirectories(dumpDirectory);
             String generationId = generationId(runner, builder, monitor, listener);
             session.setActualGenerationId(generationId);
-            runCommand(runner, builder.exportInfo(dumpDirectory), monitor, listener);
+            IbcmdRunner.Result info = runCommand(runner, builder.exportInfo(dumpDirectory), monitor, listener);
             session.loadActualConfigDumpInfo(dumpDirectory);
             session.finish();
 
@@ -223,6 +264,15 @@ public final class UploadOperation
             timeline.add(timelineLine(configStart, System.currentTimeMillis(),
                 full ? Messages.get("report.config.full") : Messages.get("report.config.partial"), true)); //$NON-NLS-1$ //$NON-NLS-2$
             boolean extensionsOk = loadExtensions(monitor, listener, timeline);
+            if (verified != null && info.exitCode() == 0 && extensionsOk && !monitor.isCanceled())
+            {
+                // Do not wait for validation on a slow disk. A miss only costs another export.
+                String fingerprint = verified.exceptionally(error -> null).getNow(null);
+                if (cache.publish(source, version, snapshot, fingerprint, xmlDirectory))
+                {
+                    listener.outputLine(Messages.get("console.cacheStored")); //$NON-NLS-1$
+                }
+            }
 
             report.setStage(UploadStage.DONE);
             report.setTimeline(String.join(System.lineSeparator(), timeline));
@@ -261,7 +311,14 @@ public final class UploadOperation
             {
                 session.close();
             }
-            deleteTree(operationDirectory);
+            if (cache == null)
+            {
+                FullExportCache.delete(operationDirectory);
+            }
+            else
+            {
+                cache.discard(operationDirectory);
+            }
             ACTIVE.remove(key);
         }
         return report;
@@ -526,28 +583,33 @@ public final class UploadOperation
         checkCancelled(monitor);
     }
 
-    private static void deleteTree(Path directory)
+    private static long elapsedMillis(long start)
     {
-        if (directory == null || !Files.exists(directory))
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+    }
+
+    private Path cacheableProject()
+    {
+        try
         {
-            return;
-        }
-        try (Stream<Path> stream = Files.walk(directory))
-        {
-            stream.sorted(Comparator.reverseOrder()).forEach(path -> {
-                try
-                {
-                    Files.deleteIfExists(path);
-                }
-                catch (IOException e)
-                {
-                    // Temporary files are best effort; the operation result is already known.
-                }
+            if (project.getLocation() == null || !project.isSynchronized(IResource.DEPTH_INFINITE))
+            {
+                return null;
+            }
+            if (project.getDescription().getReferencedProjects().length > 0)
+            {
+                return null;
+            }
+            boolean[] linked = {false};
+            project.accept(resource -> {
+                linked[0] |= resource.isLinked() || resource.isVirtual();
+                return !linked[0];
             });
+            return linked[0] ? null : project.getLocation().toFile().toPath();
         }
-        catch (IOException e)
+        catch (CoreException | RuntimeException e)
         {
-            // Ignore cleanup failures, they must not hide the operation result.
+            return null;
         }
     }
 
