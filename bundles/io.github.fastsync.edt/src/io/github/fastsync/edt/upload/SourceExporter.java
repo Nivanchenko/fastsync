@@ -142,8 +142,7 @@ public final class SourceExporter
             .reduce((left, right) -> left + ", " + right).orElse(""); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    private ExportResult export(UploadTarget target, Path outputDirectory, IProgressMonitor monitor,
-        EObject... objects) throws UploadException
+    void prepare(UploadTarget target, IProgressMonitor monitor) throws UploadException
     {
         if (preparationService == null)
         {
@@ -156,6 +155,12 @@ public final class SourceExporter
         {
             throw new UploadException("error.export", preparationStatus.getMessage()); //$NON-NLS-1$
         }
+    }
+
+    private ExportResult export(UploadTarget target, Path outputDirectory, IProgressMonitor monitor,
+        EObject... objects) throws UploadException
+    {
+        prepare(target, monitor);
         try
         {
             Files.createDirectories(outputDirectory);
