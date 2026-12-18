@@ -3,9 +3,11 @@ package io.github.fastsync.edt.tests;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.ui.console.IConsoleConstants;
 import org.eclipse.ui.console.MessageConsole;
 import org.junit.Test;
 
@@ -27,8 +29,29 @@ public class ConsoleEncodingTest
         Class<?> consoleOutput = bundle.loadClass("io.github.fastsync.edt.ui.ConsoleOutput");
         Method newConsole = consoleOutput.getDeclaredMethod("newConsole");
         newConsole.setAccessible(true);
-        MessageConsole console = (MessageConsole) newConsole.invoke(null);
 
-        assertEquals("UTF-8", console.getEncoding());
+        // Runtime default is UTF-8 on Linux/macOS, so the old buggy call (which passed "UTF-8" as
+        // consoleType and inherited the default encoding) still returned "UTF-8" there. Force a
+        // Russian Windows default to catch the regression on any OS. The field override is
+        // JVM-global, so the test assumes sequential execution.
+        Bundle workbench = Platform.getBundle("org.eclipse.ui.workbench");
+        assertNotNull(workbench);
+        Class<?> workbenchEncoding = workbench.loadClass("org.eclipse.ui.WorkbenchEncoding");
+        Field defaultEncoding = workbenchEncoding.getDeclaredField("defaultEncoding");
+        defaultEncoding.setAccessible(true);
+        Object previous = defaultEncoding.get(null);
+        defaultEncoding.set(null, "windows-1251");
+        try
+        {
+            assertEquals("windows-1251",
+                workbenchEncoding.getMethod("getWorkbenchDefaultEncoding").invoke(null));
+            MessageConsole console = (MessageConsole) newConsole.invoke(null);
+            assertEquals("UTF-8", console.getEncoding());
+            assertEquals(IConsoleConstants.MESSAGE_CONSOLE_TYPE, console.getType());
+        }
+        finally
+        {
+            defaultEncoding.set(null, previous);
+        }
     }
 }

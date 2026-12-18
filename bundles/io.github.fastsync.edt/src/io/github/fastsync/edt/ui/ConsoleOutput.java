@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.console.ConsolePlugin;
 import org.eclipse.ui.console.IConsole;
+import org.eclipse.ui.console.IConsoleConstants;
 import org.eclipse.ui.console.IConsoleManager;
 import org.eclipse.ui.console.IOConsoleOutputStream;
 import org.eclipse.ui.console.MessageConsole;
@@ -29,9 +30,11 @@ public final class ConsoleOutput implements AutoCloseable
 
     static MessageConsole newConsole()
     {
-        // Explicit encoding: we write UTF-8 bytes, while Eclipse would default to the workbench
-        // encoding (windows-1251 on Russian Windows) and show mojibake.
-        return new MessageConsole(Messages.get("console.name"), StandardCharsets.UTF_8.name(), null, true); //$NON-NLS-1$
+        // The 4-arg MessageConsole constructor takes consoleType, not encoding; encoding is only
+        // the 5-arg overload's 4th argument. Explicit UTF-8 matches the bytes we write and avoids
+        // the workbench encoding (windows-1251 on Russian Windows).
+        return new MessageConsole(Messages.get("console.name"), IConsoleConstants.MESSAGE_CONSOLE_TYPE, //$NON-NLS-1$
+            null, StandardCharsets.UTF_8.name(), true);
     }
 
     public void activate()

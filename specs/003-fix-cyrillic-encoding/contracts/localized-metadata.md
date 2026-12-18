@@ -21,6 +21,7 @@
 ## 2. Консоль FastSync
 
 - Консоль создаётся с кодировкой `UTF-8` (charset консоли и её `IOConsoleOutputStream`).
+- `getEncoding()` = `UTF-8` даже при кодировке рабочей среды `windows-1251`; `getType()` = `org.eclipse.ui.MessageConsole` (`IConsoleConstants.MESSAGE_CONSOLE_TYPE`) — результат не зависит от кодировки по умолчанию.
 - Плагин пишет в поток байты UTF-8 — кодировка записи и декодирования совпадают на любой ОС.
 - Состав строк не меняется: строка команды (с маскированием секретов), вывод `ibcmd`, сообщения плагина, итог операции.
 - Заголовок консоли — значение ключа `console.name` из `messages`/`messages_ru` (`FastSync ibcmd`, ASCII, не меняется).

@@ -17,7 +17,7 @@
 
 **Language/Version**: Java 25 (bytecode level 25)
 
-**Primary Dependencies**: Eclipse `org.eclipse.ui.console` 3.15.0 (Eclipse 2025-12) — публичные `MessageConsole(String, String, ImageDescriptor, boolean)` и `IOConsole#getEncoding()`; Tycho 5.0.2 / p2 publisher; новых зависимостей нет
+**Primary Dependencies**: Eclipse `org.eclipse.ui.console` 3.15.0 (Eclipse 2025-12) — публичные `MessageConsole(String, String, ImageDescriptor, String, boolean)`, `IConsoleConstants.MESSAGE_CONSOLE_TYPE` и `IOConsole#getEncoding()`; Tycho 5.0.2 / p2 publisher; новых зависимостей нет (тест подменяет приватное `WorkbenchEncoding.defaultEncoding` рефлексией только для имитации windows-1251)
 
 **Storage**: N/A (локализуемые `.properties`, p2-метаданные сборки)
 
@@ -39,12 +39,12 @@
 
 | Ворота | Статус | Обоснование |
 |--------|--------|-------------|
-| I. Только публичные API EDT/Eclipse | PASS | `MessageConsole(...)` и `IOConsole#getEncoding()` — публичные API, наличие проверено `javap` в целевой платформе 3.15.0; внутренние пакеты не импортируются |
+| I. Только публичные API EDT/Eclipse | PASS | В рантайме — публичные `MessageConsole(String, String, ImageDescriptor, String, boolean)`, `IConsoleConstants.MESSAGE_CONSOLE_TYPE` и `IOConsole#getEncoding()` (наличие проверено `javap` в 3.15.0); в тесте — reflection к приватному `WorkbenchEncoding.defaultEncoding` только для подмены кодировки рабочей среды; внутренние пакеты не импортируются |
 | II. Безопасность ИБ, исходников и секретов | PASS | Данные и временные файлы не затрагиваются; строки и маскирование (`IbcmdRunner.mask`) не меняются |
 | III. Контракт целевой платформы | PASS | Версии и target не меняются; новая зависимость только в тестовом бандле (`org.eclipse.ui.console`, тот же публичный бандл, что у основного) |
 | IV. Проверка до готовности | PASS | PDE-тесты: чтение ресурсов как ISO-8859-1 (ловит сырую кириллицу), кодировка консоли; ASCII-проверка в сборке и CI; `./scripts/build.sh`; ручные проверки (Windows, установка из p2) фиксируются в [tasks.md](tasks.md) |
 | V. Локализация и осмысленный UX | PASS | Русские строки становятся читаемыми; английские не меняются; строки остаются в `.properties` |
-| Доп. ограничения: минимальный объём | PASS | Без новых абстракций и настроек: экранирование существующих файлов, один аргумент конструктора, один shell-скрипт |
+| Доп. ограничения: минимальный объём | PASS | Без новых абстракций и настроек: экранирование существующих файлов, два аргумента конструктора (consoleType и encoding), один shell-скрипт |
 
 **Post-design re-check (after Phase 1)**: PASS — дизайн не добавляет зависимостей в runtime, не расширяет экспортируемые пакеты (тест консоли идёт через `Bundle#loadClass`, чтобы не экспортировать `ui`), не меняет поведение загрузки.
 

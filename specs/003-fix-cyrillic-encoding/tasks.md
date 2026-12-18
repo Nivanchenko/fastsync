@@ -60,8 +60,8 @@ Eclipse/Tycho multi-module (см. [plan.md](plan.md)):
 
 **Independent Test**: [quickstart.md](quickstart.md) §4; автоматически — `ConsoleEncodingTest`.
 
-- [x] T007 [US2] В `bundles/io.github.fastsync.edt/src/io/github/fastsync/edt/ui/ConsoleOutput.java` создать консоль с явной кодировкой: package-private `static MessageConsole newConsole()` → `new MessageConsole(Messages.get("console.name"), StandardCharsets.UTF_8.name(), null, true)`, конструктор использует этот метод. Состав строк, запись UTF-8-байтов и маскирование не менять.
-- [x] T008 [US2] Добавить `tests/io.github.fastsync.edt.tests/src/io/github/fastsync/edt/tests/ConsoleEncodingTest.java`: загрузить `io.github.fastsync.edt.ui.ConsoleOutput` через `Platform.getBundle("io.github.fastsync.edt").loadClass(...)` (пакет `ui` не экспортируется), вызвать `newConsole()` рефлексией (`setAccessible(true)`) и проверить `getEncoding()` = `UTF-8` (research R5). Зависит от T007, T003.
+- [x] T007 [US2] В `bundles/io.github.fastsync.edt/src/io/github/fastsync/edt/ui/ConsoleOutput.java` создать консоль с явной кодировкой: package-private `static MessageConsole newConsole()` → 5-арг `new MessageConsole(Messages.get("console.name"), IConsoleConstants.MESSAGE_CONSOLE_TYPE, null, StandardCharsets.UTF_8.name(), true)`, конструктор использует этот метод. Состав строк, запись UTF-8-байтов и маскирование не менять. В b3ed0b3 по ошибке был вызван 4-арг конструктор, где второй аргумент — `consoleType`; исправлено 2026-12-18 (см. ниже).
+- [x] T008 [US2] Добавить `tests/io.github.fastsync.edt.tests/src/io/github/fastsync/edt/tests/ConsoleEncodingTest.java`: загрузить `io.github.fastsync.edt.ui.ConsoleOutput` через `Platform.getBundle("io.github.fastsync.edt").loadClass(...)` (пакет `ui` не экспортируется), вызвать `newConsole()` рефлексией (`setAccessible(true)`), принудительно подменить кодировку рабочей среды на `windows-1251` и проверить `getEncoding()` = `UTF-8`, а также `getType()` = `IConsoleConstants.MESSAGE_CONSOLE_TYPE` (research R5). Зависит от T007, T003.
 - [ ] T009 [US2] **(не проверено: нет Windows-агента)** Ручная проверка консоли на Windows с русской локалью по [quickstart.md](quickstart.md) §4 (если Windows недоступен — записать как непроверенное с владельцем; локально проверить macOS).
 
 ---
@@ -136,7 +136,7 @@ mojibake values: []
 
 ### T009 / T012 — ручные проверки
 
-- **T009 (Windows-консоль)**: не проверено — Windows-агента в CI нет, локально доступен только macOS. Косвенно: `ConsoleEncodingTest` подтверждает, что консоль создаётся с `UTF-8` (charset консоли и её `IOConsoleOutputStream`), т.е. байты записи и декодирования совпадают на любой ОС. Остаётся ручная проверка на Windows с русской локалью по [quickstart.md](quickstart.md) §4.
+- **T009 (Windows-консоль)**: не проверено — Windows-агента в CI нет, локально доступен только macOS. Первоначальный `ConsoleEncodingTest` из b3ed0b3 оказался ложноположительным: он проверял только `getEncoding()` при UTF-8-кодировке рабочей среды. После исправления 2026-12-18 тест подменяет кодировку рабочей среды на windows-1251 и падает на старом коде; остаётся ручная проверка на Windows с русской локалью по [quickstart.md](quickstart.md) §4.
 - **T012 (EDT с русским UI)**: `MessagesTest` (русская локаль через `Messages`) проходит в общем прогоне; `LocalizationTest` подтверждает корректное ISO-8859-1-чтение `messages_ru`/`plugin_ru`. Живая проверка подписей меню, заголовка консоли, диалогов и отчёта в EDT не выполнялась — пункты §3/§5 quickstart остаются ручными.
 - **Проверка пользователем (2026-11-26)**: установка из локального update site (`Add → Local…` → `repositories/io.github.fastsync.edt.repository/target/repository`) — название и описание в установщике отображаются корректно (macOS). Консоль на Windows и подписи меню/диалогов в EDT не проверены.
 
@@ -151,3 +151,14 @@ mojibake values: []
 - Метаданные p2 после пересборки: `ru.featureName = FastSync для 1C:EDT`, `ru.description = Плагин FastSync для 1C:EDT.`, `ru.pluginName = FastSync для 1C:EDT`, `mojibake values: []`.
 - Формулировки в [contracts/localized-metadata.md](contracts/localized-metadata.md) и python-сниппете [quickstart.md](quickstart.md) §2 приведены к тому же правилу (U+00D0/U+00D1/U+FFFD), чтобы проверка не давала ложных срабатываний на легитимные Latin-1 символы.
 - Проверка самого детектора на копиях ресурсов в `/tmp` (рабочее дерево не менялось): контрольная копия — `OK (2 tests)`; значение с `U+00D0` (`Ð´»Ñ`) — `Failures: 1`, сообщение `contains mojibake character U+00D0`; копия с легитимными `«»` и неразрывным пробелом — `OK (2 tests)`.
+
+### Исправление после повторного Windows-лога (2026-12-18)
+
+Пользователь прислал новый лог с Windows (`FastSync_log.txt`, 42 строки): кириллица снова в виде «Р—Р°РїСѓСЃРє» (UTF-8-байты, прочитанные как windows-1251), т.е. исправление b3ed0b3 не сработало.
+
+- **Причина**: в целевом `org.eclipse.ui.console` 3.15.0 4-арг конструктор — `MessageConsole(String name, String consoleType, ImageDescriptor, boolean autoLifecycle)`, а не encoding. Вызов `new MessageConsole(name, StandardCharsets.UTF_8.name(), null, true)` записывал `"UTF-8"` в `consoleType`, а `encoding` оставался `null` → `WorkbenchEncoding.getWorkbenchDefaultEncoding()` → windows-1251. Тест проверял только `getEncoding()`, а на macOS/Linux кодировка рабочей среды уже UTF-8, поэтому проходил.
+- **Исправление**: 5-арг конструктор `new MessageConsole(Messages.get("console.name"), IConsoleConstants.MESSAGE_CONSOLE_TYPE, null, StandardCharsets.UTF_8.name(), true)`: сохранены исходные `consoleType` и `autoLifecycle`, явно задан encoding.
+- **Тест**: `ConsoleEncodingTest` подменяет `WorkbenchEncoding.defaultEncoding` на `windows-1251` (reflection, восстановление в `finally`), сверяет, что `getWorkbenchDefaultEncoding()` вернул `windows-1251`, и проверяет `getEncoding()` = `UTF-8` и `getType()` = `IConsoleConstants.MESSAGE_CONSOLE_TYPE`.
+- **Проверка, что тест ловит регрессию**: на коде b3ed0b3 (4-арг вызов) с подменённой кодировкой тест падает: `expected:<[UTF-8]> but was:<[windows-1251]>`; на исправленном коде — зелёный.
+- **Сборка**: `./scripts/build.sh` (с `$TMPDIR`-копией Maven-репозитория из-за песочницы): **BUILD SUCCESS**, `Tests run: 37, Failures: 0, Errors: 0, Skipped: 0`, 05:34 мин; `check-encoding.sh` — код 0, пустой вывод. В собранном p2 (`0.1.0.202612180816`) `newConsole()` вызывает 5-арг конструктор с `org.eclipse.ui.MessageConsole` и `UTF-8`.
+- **Не проверено**: живой прогон на Windows (T009) по-прежнему недоступен — Windows-агента нет; исправление подтверждено байткодом целевой платформы и тестом с эмуляцией кодировки рабочей среды windows-1251. Плагин на Windows нужно пересобрать/обновить из нового update site.

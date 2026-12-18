@@ -18,7 +18,7 @@
 
 | Атрибут | Сейчас | Целевое |
 |---------|--------|---------|
-| Тип | `MessageConsole` (`true` — автоскролл) | без изменений |
+| Тип | `MessageConsole`, `consoleType = IConsoleConstants.MESSAGE_CONSOLE_TYPE` (`org.eclipse.ui.MessageConsole`), `autoLifecycle = true` | без изменений |
 | Кодировка (charset консоли и её output stream) | `WorkbenchEncoding.getWorkbenchDefaultEncoding()` (на русской Windows — windows-1251) | явно `UTF-8` |
 | Байты, которые пишет плагин | UTF-8 (`ConsoleOutput.writeLine`) | UTF-8 (без изменений) |
 | Источник строк | `Messages` (ru/en), строка команды, вывод `ibcmd` | без изменений |
@@ -31,7 +31,7 @@
 |---------------|-----|---------------|
 | Нет сырой кириллицы ни в одном локализуемом `.properties` | `scripts/check-encoding.sh` (в `build.sh` и CI) | да |
 | Значения бандл-ресурсов читаются корректно как ISO-8859-1, в них нет mojibake | `LocalizationTest` | да |
-| Консоль создаётся с UTF-8 | `ConsoleEncodingTest` | да |
+| Консоль создаётся с UTF-8 при кодировке рабочей среды windows-1251, тип консоли не подменён | `ConsoleEncodingTest` | да |
 | Метаданные p2 содержат русские названия | разбор `content.jar` после сборки ([quickstart.md](quickstart.md)) | вручную/скриптом |
 | Установка и название в менеджере установки, консоль на Windows | EDT с русским UI + Windows | вручную |
 
